@@ -24,7 +24,13 @@ bash build_port.sh   # 校验上游 → 生成适配代码 → 构建 adapter-bu
 bash run.sh live     # 等手柄按 A 才使能；LB+X 回被动（本次会话结束，重新等 A）
 ```
 
-依赖：ROS 2 Humble、colcon、CMake、yaml-cpp、TBB、Python 3 开发头；ONNX Runtime 用上游包里的 aarch64 版本。`can0` / `can1` 需已拉起（见 `systemd/`）；板端开机自启用 systemd 单元 `d1-control.service` 跑 `live`（单元文件不在仓库里）。
+### 依赖
+
+- 基础构建工具与系统库：ROS 2 Humble、colcon、CMake、yaml-cpp、TBB、Boost（`libboost-dev`，`dmbot_serial` 依赖）、Python 3 开发头。ONNX Runtime 使用上游压缩包中的 aarch64 版本。
+- `build_original.sh` 构建上游全量 ROS 2 包所需的包：`ament_cmake`、`ament_lint_auto`、`rclcpp`、`rclpy`、`std_msgs`、`std_srvs`、`geometry_msgs`、`sensor_msgs`、`rcl_interfaces`、`rosidl_default_generators`、`rosidl_default_runtime`、`urdf`、`xacro`、`tf2`、`tf2_ros`、`tf2_geometry_msgs`、`pluginlib`、`control_toolbox`、`realtime_tools`、`hardware_interface`、`controller_interface`、`joint_state_broadcaster`、`robot_state_publisher`。
+- 运行时工具：`psmisc`（`fuser`）、`util-linux`（`flock`）、`procps`（`pgrep`）、`iproute2`（`ip`）。
+
+`can0` 与 `can1` 需在启动前拉起（见 `systemd/`）；板端开机自启用 systemd 单元 `d1-control.service` 跑 `live`（单元文件不在仓库里）。
 
 ## 根目录
 

@@ -1,4 +1,6 @@
-set -e
+#!/bin/bash
+set -eo pipefail
+cd "$(dirname "$0")"
 cd upstream/rl_sar/src/rl_sar
 test -f CMakeLists.txt.orig || cp CMakeLists.txt CMakeLists.txt.orig
 python3 - <<'PY'
