@@ -123,7 +123,12 @@ public:
     StateController(&robot_state,&robot_command);
     control.ClearInput();
     SetCommand(&robot_command);
-    if(rl_init_done && tick%4==0) {
+    if(!rl_init_done){
+      V stale;
+      while(output_dof_pos_queue.try_pop(stale)){}
+      while(output_dof_vel_queue.try_pop(stale)){}
+      while(output_dof_tau_queue.try_pop(stale)){}
+    }else if(fsm.mode_==FSM::Mode::NORMAL && tick%4==0) {
       const auto t=Clock::now();
       RunModel();
       check(history_obs,270);check(obs.actions,12);
