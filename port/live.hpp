@@ -2,12 +2,51 @@
 #include "pads.hpp"
 #include "motor_session.hpp"
 #include <geometry_msgs/msg/twist.hpp>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 
 inline void session_report(const d1::MotorSession& motors, bool confirmed, const d1::CanOutput& tx) {
   std::fprintf(stderr,"enable_frames=%u motion_frames=%llu disable_frames=%u disabled_mask=0x%03x confirmed=%d\n",
     motors.enables,(unsigned long long)tx.sent(),motors.disables,motors.disabled(),int(confirmed));
 }
+
+struct NavCommand {
+  static constexpr auto timeout=500ms;
+  std::array<float,3> vel{0,0,0};
+  Clock::time_point last_valid{};
+  bool active=false,enabled=false,invalid_logged=false;
+  static bool finite_float(double v){
+    return std::isfinite(v)&&std::abs(v)<=double(std::numeric_limits<float>::max());
+  }
+  void reset(){
+    vel={0,0,0};last_valid={};active=false;invalid_logged=false;
+  }
+  template <typename Sub>
+  V update(Sub& nav,bool want_nav,Clock::time_point now){
+    const bool accept=enabled&&want_nav;
+    enabled=want_nav;
+    rclcpp::MessageInfo info;
+    geometry_msgs::msg::Twist latest{},sample_msg{};
+    bool got=false;
+    for(int i=0;i<16&&nav.take(sample_msg,info);++i){latest=sample_msg;got=true;}
+    if(!accept){reset();return {0,0,0};}
+    if(got){
+      if(finite_float(latest.linear.x)&&finite_float(latest.linear.y)&&finite_float(latest.angular.z)){
+        vel={float(latest.linear.x),float(latest.linear.y),float(latest.angular.z)};
+        last_valid=now;active=true;invalid_logged=false;
+      }else{
+        vel={0,0,0};last_valid={};active=false;
+        if(!invalid_logged){std::fprintf(stderr,"cmd_vel=invalid zeroing\n");invalid_logged=true;}
+      }
+    }
+    if(active&&now-last_valid>=timeout){
+      vel={0,0,0};last_valid={};active=false;
+      std::fprintf(stderr,"cmd_vel=timeout zeroing\n");
+    }
+    return {vel[0],vel[1],vel[2]};
+  }
+};
 
 // One real D1 session. No scripted events, test trajectory or time-based transitions.
 inline void live_session(D1& ctl, rclcpp::Subscription<geometry_msgs::msg::Twist>& nav){
@@ -48,9 +87,7 @@ inline void live_session(D1& ctl, rclcpp::Subscription<geometry_msgs::msg::Twist
   require(board->sample(s),"lost IMU");
   motors.preflight();
   auto online=[&](){return rclcpp::ok()&&pad->connected();};
-  geometry_msgs::msg::Twist vel;
-  rclcpp::MessageInfo info;
-  bool navigating=false;
+  NavCommand nav_cmd;
   auto previous=ctl.mode();
   try{
     motors.start(online);
@@ -68,15 +105,10 @@ inline void live_session(D1& ctl, rclcpp::Subscription<geometry_msgs::msg::Twist
       if(key==G::LB_X)ctl.fsm.RequestStateChange("RLFSMStatePassive");
       auto cmd=pad->commands();
       const bool want_nav=ctl.control.navigation_mode!=(key==G::X);
-      geometry_msgs::msg::Twist msg;
-      if(nav.take(msg,info)&&navigating&&want_nav)vel=msg;
-      if(!want_nav)vel=geometry_msgs::msg::Twist{};
-      if(want_nav){
-        cmd={float(vel.linear.x),float(vel.linear.y),float(vel.angular.z)};
-        check(cmd,3);
-      }
-      if(navigating!=want_nav)std::fprintf(stderr,"navigation=%d\n",int(want_nav));
-      navigating=want_nav;
+      const bool nav_changed=nav_cmd.enabled!=want_nav;
+      const auto nav_vel=nav_cmd.update(nav,want_nav,Clock::now());
+      if(want_nav)cmd=nav_vel;
+      if(nav_changed)std::fprintf(stderr,"navigation=%d\n",int(want_nav));
       ctl.step(tick,key,cmd,false);
       motors.exchange(ctl.commanded,online);
       peak_batch_ms=std::max(peak_batch_ms,s.motor_age_ms);
